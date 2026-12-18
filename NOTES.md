@@ -1,5 +1,14 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+## SAPPHIRE 2026-12-18: ARMv8.0 XNU artifact check (no build)
+
+- Observed in the current tree: `.github/workflows/xnu-4k.yml` builds `MACOS_VERSION=13.5`, `KERNEL_CONFIG=DEVELOPMENT`, `MACHINE_CONFIG=SWEET`, `TOPAZ_4K=1`; patch 0081 sets `-mcpu=cortex-a53` instead of `-march=armv8.2-a+crypto`, and the workflow also selects plain `arm64`. This is the intended ARMv8.0/4-KiB build, but its emitted instructions have not been verified from a kernel artifact.
+- Observed remotely: the two most recent listed `xnu-4k` runs (40601821157, 40601648588; 2026-10-27) failed. GitHub reports their job logs unavailable. A new `gh workflow run xnu-4k.yml -R Angelpro09xd/ios-sapphire --ref sapphire` attempt was denied before dispatch because interactive approval was unavailable; no new run or artifact exists.
+- Observed in the source: shim and `tools/mkadt.py` use framebuffer `0x5c000000`, 1080x2400, stride 4320; XNU patch 0219 changes the 4-KiB early framebuffer mappings to `0x9c000000`. The latest hardware notes also say `0x9c000000`, while older notes and the README say `0x5c000000`. Do not claim a matching boot payload until the physical address is resolved.
+- Observed in the source: patch 0014 registers a software HMAC-SHA256 PRNG and calls `early_random`; `tools/mkadt.py` defaults its ADT random seed to 64 bytes from host `os.urandom`. No trusted device entropy or cryptographic security has been verified here.
+- Observed in the source: `tools/mkpayload.py` requires a 64-bit Mach-O, rejects chained-fixup imports, and supports only its listed pointer formats. No kernel artifact was available to verify magic, CPU type/subtype, fixup formats/imports, size, or checksum. The current root-image path is HFS+ on `userdata`; the 5088/4192 MB `SYSTEM.apfs` limits are not configured by this build workflow.
+- Unfinished: obtain an approved `xnu-4k` workflow run, download `xnu-kernel-4k`, inspect the Mach-O and disassembly, and resolve the framebuffer discrepancy before wrapping it. No device boot or boot-argument change was made.
+
 ## SAPPHIRE 2026-11-08: a boot screen instead of the log (shim splash, kernel 0299)
 
 - The shim (`shim/splash.c`) puts a picture on the panel (`shim/splash/splash.png`, converted at build

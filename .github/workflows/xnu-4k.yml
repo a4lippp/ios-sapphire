@@ -28,7 +28,10 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15
+    # macos-15 (arm64) hosted runners are capacity constrained (runs stay queued
+    # and fail with "not acquired by Runner"); macos-15-intel is x64 and still
+    # preinstalls Xcode 16.0, the SDK the kernel targets.
+    runs-on: macos-15-intel
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +40,10 @@ jobs:
       - name: Xcode 16.0
         run: |
           ls -d /Applications/Xcode*.app
-          sudo xcode-select -s /Applications/Xcode_16.0.app
+          XC=/Applications/Xcode_16.0.app
+          [ -d "$XC" ] || XC=$(ls -d /Applications/Xcode_16*.app | sort -V | head -1)
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$XC"
           xcodebuild -version
 
       - uses: actions/cache@v4

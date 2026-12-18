@@ -1,5 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+## SAPPHIRE 2026-12-18: align the 4 KiB early framebuffer (no device boot)
+
+- User-reported live observation: `adb shell info` reports 1080x2400 at `0x5c000000`; source cross-check: `shim/mmu.h`, `shim/console.h`, and `tools/mkadt.py` use the same base and 4320-byte stride.
+- Changed `xnu/patches/0219-sapphire-4k-framebuffer-silver-cpufreq.patch`: the 4 KiB Sapphire patch no longer overrides the base 0218 mappings from `0x5c000000` to `0x9c000000`. Preserved the Silver cpufreq changes. No refresh implementation or boot args changed; retain `sweetfb_hz=60`.
+- Added `tools/test_sapphire_fb.py`; `python tools/test_sapphire_fb.py` passed (2 tests). `git apply --stat` parses patch 0219, and `git diff --check` passes. These are source/config checks, not a full XNU build or disassembly check.
+- Build remains blocked: the earlier `gh workflow run xnu-4k.yml -R Angelpro09xd/ios-sapphire --ref sapphire` was denied before dispatch due unavailable interactive approval. Do not retry from this session. No new run, kernel artifact, checksum, or device boot exists; the reported ARMv8.2 requirement still needs verification against a rebuilt Mach-O.
+
 ## SAPPHIRE 2026-12-18: ARMv8.0 XNU artifact check (no build)
 
 - Observed in the current tree: `.github/workflows/xnu-4k.yml` builds `MACOS_VERSION=13.5`, `KERNEL_CONFIG=DEVELOPMENT`, `MACHINE_CONFIG=SWEET`, `TOPAZ_4K=1`; patch 0081 sets `-mcpu=cortex-a53` instead of `-march=armv8.2-a+crypto`, and the workflow also selects plain `arm64`. This is the intended ARMv8.0/4-KiB build, but its emitted instructions have not been verified from a kernel artifact.

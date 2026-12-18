@@ -67,11 +67,14 @@ jobs:
           KERNEL=kernel-artifact/kernel.development.sweet
           # Documented GUI boot (HFS+ root on userdata, read/write).
           bash tools/sapphire-boot.sh "$KERNEL" sapphire-boot.img
+          cp shim/out/payload.bin payload-rw.bin
+          cp shim/out/sapphire.adt sapphire.adt
           # Safe first test: no writes to userdata.
           bash tools/sapphire-boot.sh --readonly "$KERNEL" sapphire-boot-readonly.img
+          cp shim/out/payload.bin payload-readonly.bin
           cp kernel-artifact/SHA256SUMS kernel-SHA256SUMS
-          sha256sum sapphire-boot.img sapphire-boot-readonly.img shim/out/sapphire.adt shim/out/payload.bin kernel-artifact/kernel.development.sweet | tee build-hashes.txt
-          ls -l sapphire-boot.img sapphire-boot-readonly.img shim/out/sapphire.adt shim/out/payload.bin
+          sha256sum sapphire-boot.img sapphire-boot-readonly.img payload-rw.bin payload-readonly.bin sapphire.adt kernel-artifact/kernel.development.sweet | tee build-hashes.txt
+          ls -l sapphire-boot.img sapphire-boot-readonly.img payload-rw.bin payload-readonly.bin sapphire.adt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -82,5 +85,6 @@ jobs:
             build-hashes.txt
             kernel-SHA256SUMS
             kernel-artifact/kernel.development.sweet
-            shim/out/sapphire.adt
-            shim/out/payload.bin
+            payload-rw.bin
+            payload-readonly.bin
+            sapphire.adt

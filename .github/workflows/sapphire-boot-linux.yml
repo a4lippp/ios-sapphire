@@ -1,0 +1,86 @@
+# Build the supported Sapphire boot image (shim + SWEETXNU payload + ADT) on a Linux runner.
+# The kernel itself is built by .github/workflows/xnu-4k.yml on macOS; this only wraps it.
+name: sapphire-boot-linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_run_id:
+        description: GitHub Actions run id of the successful xnu-4k workflow
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain and Python packages
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu cpio gcc python3 python3-pip
+          python3 -m pip install --break-system-packages --quiet pillow numpy lzfse
+
+      - name: Fetch xnu-4k kernel artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: xnu-kernel-4k
+          run-id: ${{ inputs.kernel_run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: kernel-artifact
+
+      - name: Fetch AOSP mkbootimg and D22AP device tree from Apple IPSW
+        run: |
+          set -e
+          mkdir -p tools/gki research/ipsw-x ipsw-d22ap
+          curl -fsSL "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/mkbootimg.py?format=TEXT" | base64 -d > tools/mkbootimg.py
+          curl -fsSL "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/gki/generate_gki_certificate.py?format=TEXT" | base64 -d > tools/gki/generate_gki_certificate.py
+          : > tools/gki/__init__.py
+          url='https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw'
+          python3 tools/remotezip.py "$url" DeviceTree.d22ap.im4p ipsw-d22ap
+          python3 - <<'PY'
+          from pathlib import Path
+          import lzfse
+          b = Path('ipsw-d22ap/Firmware/all_flash/DeviceTree.d22ap.im4p').read_bytes()
+          i = b.find(b'bvx2')
+          assert i > 0, 'no LZFSE payload in DeviceTree.d22ap.im4p'
+          out = lzfse.decompress(b[i:])
+          assert len(out) == 186084, len(out)
+          Path('research/ipsw-x/d22ap.adt').write_bytes(out)
+          print('d22ap.adt:', len(out), 'bytes')
+          PY
+          ls -l kernel-artifact research/ipsw-x/d22ap.adt
+
+      - name: Build Sapphire boot images
+        env:
+          MKBOOTIMG: python3 ${{ github.workspace }}/tools/mkbootimg.py
+        run: |
+          set -e
+          KERNEL=kernel-artifact/kernel.development.sweet
+          # Documented GUI boot (HFS+ root on userdata, read/write).
+          bash tools/sapphire-boot.sh "$KERNEL" sapphire-boot.img
+          # Safe first test: no writes to userdata.
+          bash tools/sapphire-boot.sh --readonly "$KERNEL" sapphire-boot-readonly.img
+          cp kernel-artifact/SHA256SUMS kernel-SHA256SUMS
+          sha256sum sapphire-boot.img sapphire-boot-readonly.img shim/out/sapphire.adt shim/out/payload.bin kernel-artifact/kernel.development.sweet | tee build-hashes.txt
+          ls -l sapphire-boot.img sapphire-boot-readonly.img shim/out/sapphire.adt shim/out/payload.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sapphire-boot
+          path: |
+            sapphire-boot.img
+            sapphire-boot-readonly.img
+            build-hashes.txt
+            kernel-SHA256SUMS
+            kernel-artifact/kernel.development.sweet
+            shim/out/sapphire.adt
+            shim/out/payload.bin

@@ -1,0 +1,101 @@
+# Linux (WSL-free) build of the 4 KiB TOPAZ/SWEET kernel with the patched clang 18 from tools/xnu-linux.
+# Kernel artifact name matches sapphire-boot-linux.yml (xnu-kernel-4k).
+name: xnu-linux-4k
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: xnu-linux-4k-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  LLVM_JOBS: "4"
+  XNU_JOBS: "4"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System info
+        run: |
+          uname -a; nproc; free -m; df -h / /mnt || true
+
+      - name: Setup (deps, dirs, xnu-src, SDK)
+        run: bash ci/00_setup.sh
+
+      - name: Tools (ld64, cctools, mig, iig, xavail, xdisp)
+        run: bash ci/01_tools.sh
+
+      - name: Patch check (xprep)
+        run: bash ci/02_prep.sh
+
+      - name: Cache LLVM build
+        uses: actions/cache@v4
+        with:
+          path: /mnt/b/xnu-tools/llvm-build
+          key: llvm-build-xnu18-linux-v1
+
+      - name: LLVM clang 18 with xnu builtins
+        run: bash ci/02_llvm.sh
+
+      - name: Kernel (xall, xcckext, make install)
+        run: bash ci/03_kernel.sh
+
+      - name: Collect kernel
+        run: |
+          set -e
+          K=~/xnu-local/build/xnu.obj/DEVELOPMENT_ARM64_SWEET/kernel.development.sweet
+          mkdir -p dist-kernel
+          cp "$K" dist-kernel/kernel.development.sweet
+          (cd dist-kernel && sha256sum kernel.development.sweet > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xnu-kernel-4k
+          path: dist-kernel/
+
+      - name: Boot image deps (cross gcc, mkbootimg, d22ap ADT)
+        run: |
+          set -e
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu cpio gcc python3 python3-pip
+          python3 -m pip install --break-system-packages --quiet pillow numpy lzfse
+          mkdir -p tools/gki research/ipsw-x ipsw-d22ap
+          curl -fsSL "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/mkbootimg.py?format=TEXT" | base64 -d > tools/mkbootimg.py
+          curl -fsSL "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/gki/generate_gki_certificate.py?format=TEXT" | base64 -d > tools/gki/generate_gki_certificate.py
+          : > tools/gki/__init__.py
+          if [ ! -s research/ipsw-x/d22ap.adt ]; then
+            url='https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw'
+            python3 tools/remotezip.py "$url" DeviceTree.d22ap.im4p ipsw-d22ap
+            python3 - <<'PY'
+          from pathlib import Path
+          import lzfse
+          b = Path('ipsw-d22ap/Firmware/all_flash/DeviceTree.d22ap.im4p').read_bytes()
+          i = b.find(b'bvx2')
+          assert i > 0, 'no LZFSE payload in DeviceTree.d22ap.im4p'
+          out = lzfse.decompress(b[i:])
+          assert len(out) == 186084, len(out)
+          Path('research/ipsw-x/d22ap.adt').write_bytes(out)
+          print('d22ap.adt:', len(out), 'bytes')
+          PY
+          fi
+          ls -l research/ipsw-x/d22ap.adt tools/mkbootimg.py
+
+      - name: Build Sapphire boot images
+        env:
+          MKBOOTIMG: python3 ${{ github.workspace }}/tools/mkbootimg.py
+          SPLASH: old
+          DEST: ${{ github.workspace }}/dist-boot
+        run: bash ci/04_bootimg.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sapphire-boot
+          path: dist-boot/
